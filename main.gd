@@ -8,6 +8,7 @@ const DEFAULT_SCENE := "res://scene.json"
 var duration := 5.0
 var entries: Array = []
 var time := 0.0
+var world3d: Node3D = null   # dunia 3D (world3d.gd), hanya ada bila adegan memintanya
 
 
 func _ready() -> void:
@@ -36,6 +37,12 @@ func _ready() -> void:
         return
     duration = float(parsed.get("duration", 5.0))
     RenderingServer.set_default_clear_color(Color.html(str(parsed.get("background", "#000000"))))
+    # Mode 3D: dibangun lebih dulu, teks 2D (subtitle) digambar di atasnya.
+    if parsed.has("world") or parsed.has("actors") or parsed.has("props") or parsed.has("camera"):
+        var world_script: GDScript = load("res://world3d.gd")
+        world3d = world_script.new()
+        add_child(world3d)
+        world3d.setup(parsed, duration)
     for item in parsed.get("items", []):
         _build_item(item)
 
@@ -108,6 +115,8 @@ func _build_item(item: Dictionary) -> void:
 
 func _process(delta: float) -> void:
     time += delta
+    if world3d != null:
+        world3d.update(time)
     for e in entries:
         var node: Control = e["node"]
         var active: bool = time >= e["start"] and time < e["end"]
