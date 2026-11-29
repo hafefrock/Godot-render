@@ -17,6 +17,10 @@ on:
       scene:
         description: "File adegan (dipakai jika cerita kosong)"
         default: "res://scene.json"
+      preview:
+        description: "Pratinjau: render N detik pertama saja, misalnya 10 (kosongkan untuk video penuh)"
+        required: false
+        default: ""
 
 env:
   GODOT_VERSION: "4.4.1-stable"
@@ -54,6 +58,7 @@ jobs:
           STORY: ${{ inputs.story }}
           NARRATION: ${{ inputs.narration }}
           SCENE_INPUT: ${{ inputs.scene }}
+          PREVIEW_SECONDS: ${{ inputs.preview }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: bash render.sh "$SCENE_INPUT" out.mp4
@@ -63,6 +68,16 @@ jobs:
         with:
           name: video
           path: out.mp4
+
+      - name: Unggah pratinjau dan log (frame contoh + log Godot)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pratinjau
+          path: |
+            preview/*.png
+            build/godot.log
+          if-no-files-found: ignore
 
       - name: Unggah adegan hasil (untuk disimpan)
         if: always()
