@@ -26,6 +26,23 @@ Setelah hijau, unduh artifact **video** (zip berisi `out.mp4`). Artifact **adega
 
 Ukuran video tetap 1280x720, 30 FPS.
 
+## Dunia 3D (karakter dan dunia seperti game)
+Adegan yang punya `world`, `props`, `actors`, atau `camera` dirender sebagai dunia 3D. Teks 2D di `items` tetap dipakai sebagai subtitle di atasnya.
+Contoh lengkap: `contoh_3d.json` (isi kolom **File adegan** dengan `res://contoh_3d.json`).
+
+Kotak **Cerita** sekarang membuat adegan 3D secara bawaan. Awali cerita dengan `2d:` untuk adegan teks 2D yang lama.
+
+Satuan detik dan meter. Depan = -Z, kanan = +X, atas = +Y. Kamera bawaan ada di +Z, jadi `"face": 180` berarti karakter menghadap kamera.
+
+- `world`: `preset` (`day`, `sunset`, `night`, `overcast`), `fit` + `timeline` (gerakan 3D menyesuaikan panjang narasi), dan opsi `ground`, `sky_top`, `sky_horizon`, `sun_energy`, `ambient`, `fog_density`, `shadows`, `exposure`, `tonemap`, `ground_size`.
+- `props`: `pos` (titik di tanah), `rot`, `scale`, `color`. Jenis: `tree`, `house` (`wall`, `size`, `lit`), `rock`, `lamp` (`light`), `bench`, `box`/`road`/`path` (`size`), `sphere` (`radius`), `cylinder`, `cone`, `cloud`, `mountain`.
+- `actors`: `id`, `label` (nama di atas kepala), `color` (baju), `pants`, `skin`, `hair`, `scale`, dan `keys`:
+  - tiap kunci: `t`, `pos`, `anim`, `face` (derajat, id karakter, atau titik `[x,y,z]`), `say` (balon bicara).
+  - `anim`: `auto` (jalan/lari/diam mengikuti gerakan), `idle`, `walk`, `run`, `wave`, `cheer`, `jump`, `dance`, `sit`, `sad`, `point`, `talk`.
+- `camera.keys`: `t`, `pos`, `look`, `fov`, `cut`, `follow` + `offset`, `look_actor`, `orbit` (`target`, `radius`, `height`, `angle`, `speed`).
+
+Render 3D memakai CPU (tanpa GPU), jadi video panjang butuh beberapa menit. Gunakan kolom **preview** (mis. `10`) untuk uji cepat.
+
 ## Tab Video di editor Godot (versi 0.1)
 Folder `addons/video_tab` menambah tab **Video** di editor Godot (di sebelah 2D, 3D, Script).
 Isinya: daftar item, timeline (geser batang untuk memindah waktu), formulir ubah teks, waktu, posisi, ukuran, warna, lalu **Simpan** (ke `scene.json`) atau **Salin JSON** (untuk ditempel di GitHub).
