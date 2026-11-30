@@ -3,20 +3,16 @@ name: Render video
 on:
   workflow_dispatch:
     inputs:
-      story:
-        description: "Cerita (kosongkan untuk memakai file adegan di repo)"
-        required: false
-        default: ""
+      scene_json:
+        description: "Kode scene (tempel JSON dari AI)"
+        required: true
       narration:
         description: "Suara narasi"
         type: choice
         options:
-          - "ya"
           - "tidak"
-        default: "ya"
-      scene:
-        description: "File adegan (dipakai jika cerita kosong)"
-        default: "res://scene.json"
+          - "ya"
+        default: "tidak"
 
 env:
   GODOT_VERSION: "4.4.1-stable"
@@ -51,12 +47,10 @@ jobs:
       - name: Render
         env:
           GODOT: ${{ github.workspace }}/godot
-          STORY: ${{ inputs.story }}
+          SCENE_JSON: ${{ inputs.scene_json }}
           NARRATION: ${{ inputs.narration }}
-          SCENE_INPUT: ${{ inputs.scene }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-        run: bash render.sh "$SCENE_INPUT" out.mp4
+        run: bash render.sh "res://scene.json" out.mp4
 
       - name: Unggah video
         uses: actions/upload-artifact@v4
