@@ -8,6 +8,7 @@ const DEFAULT_SCENE := "res://scene.json"
 var duration := 5.0
 var entries: Array = []
 var time := 0.0
+var world: Node3D = null
 
 
 func _ready() -> void:
@@ -36,8 +37,26 @@ func _ready() -> void:
         return
     duration = float(parsed.get("duration", 5.0))
     RenderingServer.set_default_clear_color(Color.html(str(parsed.get("background", "#000000"))))
+    var speech: Array = []
     for item in parsed.get("items", []):
+        var kind := str(item.get("type", "text"))
+        if kind in ["char3d", "box3d", "room3d", "camera3d", "light3d"]:
+            if world == null:
+                world = preload("res://world3d.gd").new()
+                add_child(world)
+                world.setup(Color.html(str(parsed.get("background", "#000000"))), duration)
+            world.add_item(item)
+            continue
         _build_item(item)
+        if kind == "text" and str(item.get("speaker", "")) != "":
+            speech.append({
+                "speaker": str(item.get("speaker")),
+                "start": float(item.get("start", 0.0)),
+                "end": float(item.get("end", duration)),
+                "pose": str(item.get("pose", "")),
+            })
+    if world != null:
+        world.speech = speech
 
 
 func _load_texture(src: String) -> Texture2D:
@@ -108,6 +127,8 @@ func _build_item(item: Dictionary) -> void:
 
 func _process(delta: float) -> void:
     time += delta
+    if world != null:
+        world.update_world(time)
     for e in entries:
         var node: Control = e["node"]
         var active: bool = time >= e["start"] and time < e["end"]
