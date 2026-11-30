@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pemakaian: bash render.sh [adegan.json] [hasil.mp4]
 # Variabel opsional:
+#   SCENE_JSON kode scene (JSON) yang ditempel; kalau diisi, dipakai sebagai adegan
 #   STORY      cerita; kalau diisi, adegan dibuat AI (butuh GEMINI_API_KEY)
 #   NARRATION  "ya" untuk suara narasi (item dengan "narrate": true)
 #   FPS, GODOT
@@ -12,12 +13,31 @@ FPS="${FPS:-30}"
 GODOT="${GODOT:-godot}"
 NARRATION="${NARRATION:-tidak}"
 STORY="${STORY:-}"
+SCENE_JSON="${SCENE_JSON:-}"
 
 rm -rf frames build
 mkdir frames build
 
-# 1. Adegan: dari cerita (AI) atau dari file di repo.
-if [ -n "$STORY" ]; then
+# 1. Adegan: dari kode yang ditempel, dari cerita (AI), atau dari file di repo.
+if [ -n "$SCENE_JSON" ]; then
+  SCENE_JSON="$SCENE_JSON" python3 - <<'PY'
+import json, os, re, sys
+raw = os.environ["SCENE_JSON"].strip()
+# Buang pagar kode markdown (```json ... ```) bila ikut tersalin.
+raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
+raw = re.sub(r"\s*```$", "", raw).strip()
+try:
+    data = json.loads(raw)
+except Exception as e:
+    sys.exit(f"Kode scene bukan JSON yang valid: {e}")
+if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+    sys.exit('Kode scene harus berupa objek JSON yang punya daftar "items".')
+with open("build/scene.json", "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False)
+print(f"Kode scene valid: {len(data['items'])} item")
+PY
+  SCENE_FILE="build/scene.json"
+elif [ -n "$STORY" ]; then
   python3 tools/make_scene.py "$STORY" build/scene.json
   SCENE_FILE="build/scene.json"
 else
