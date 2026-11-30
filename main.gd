@@ -37,8 +37,23 @@ func _ready() -> void:
         return
     duration = float(parsed.get("duration", 5.0))
     RenderingServer.set_default_clear_color(Color.html(str(parsed.get("background", "#000000"))))
+    var all_items: Array = parsed.get("items", [])
+    # from_line / to_line: ikat waktu item ke kalimat narasi ke-N (urutan item narrate).
+    var lines: Array = []
+    for it in all_items:
+        if bool(it.get("narrate", false)):
+            lines.append(it)
+    for it in all_items:
+        if it.has("from_line"):
+            var from_idx := int(it["from_line"]) - 1
+            if from_idx >= 0 and from_idx < lines.size():
+                it["start"] = float(lines[from_idx].get("start", 0.0))
+        if it.has("to_line"):
+            var to_idx := int(it["to_line"]) - 1
+            if to_idx >= 0 and to_idx < lines.size():
+                it["end"] = float(lines[to_idx].get("end", duration))
     var speech: Array = []
-    for item in parsed.get("items", []):
+    for item in all_items:
         var kind := str(item.get("type", "text"))
         if kind in ["char3d", "box3d", "room3d", "camera3d", "light3d"]:
             if world == null:
