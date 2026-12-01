@@ -6,6 +6,8 @@ extends Node3D
 # memakai "face": 180.
 
 const RUN_SPEED := 3.6   # m/s; di atas ini anim "auto" menjadi lari
+const CharacterBuilder := preload("res://character3d.gd")
+const Scenery := preload("res://scenery3d.gd")
 
 const PRESETS := {
 	"day": {
@@ -34,7 +36,7 @@ const PROP_COLORS := {
 	"box": "#B8B8B8", "road": "#4A4A52", "path": "#B9A27A", "sphere": "#D9534F",
 	"cylinder": "#9AA5B1", "cone": "#E0A030", "tree": "#2F7D45", "house": "#C8553D",
 	"rock": "#8A8A8A", "lamp": "#FFE08A", "cloud": "#FFFFFF", "mountain": "#6F7F8F",
-	"bench": "#8B5E3C",
+	"bench": "#8B5E3C", "bush": "#3E8E4A", "fence": "#A9794A", "pond": "#3A8FD0", "flower": "#FF6B6B",
 }
 
 var cam: Camera3D
@@ -128,9 +130,12 @@ func setup(data: Dictionary, duration: float) -> void:
 		time_scale = timeline / duration
 	_build_environment(world)
 	_build_ground()
+	var avoid: Array = []
 	for p in _arr(data.get("props")):
 		if typeof(p) == TYPE_DICTIONARY:
 			_build_prop(p)
+			_note_avoid(p, avoid)
+	Scenery.scatter(self, _cfg, avoid, _col(_cfg["ground"]))
 	for a in _arr(data.get("actors")):
 		if typeof(a) == TYPE_DICTIONARY:
 			_build_actor(a)
@@ -178,6 +183,26 @@ func _build_environment(world: Dictionary) -> void:
 		env.fog_light_color = _col(_cfg["fog"])
 		env.fog_density = float(_cfg["fog_density"])
 		env.fog_sky_affect = 0.0
+	# Efek layar: bloom halus dan sedikit tambahan warna/kontras.
+	if bool(_cfg.get("glow", true)):
+		env.glow_enabled = true
+		env.glow_intensity = float(_cfg.get("glow_intensity", 0.5))
+		env.glow_bloom = float(_cfg.get("bloom", 0.04))
+		env.glow_hdr_threshold = 0.9
+	env.adjustment_enabled = true
+	env.adjustment_saturation = float(_cfg.get("saturation", 1.04))
+	env.adjustment_contrast = float(_cfg.get("contrast", 1.05))
+	# Anti-aliasing: pinggir objek dan bayangan jadi halus.
+	var vp := get_viewport()
+	match str(_cfg.get("msaa", "4x")):
+		"off":
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+		"2x":
+			vp.msaa_3d = Viewport.MSAA_2X
+		"8x":
+			vp.msaa_3d = Viewport.MSAA_8X
+		_:
+			vp.msaa_3d = Viewport.MSAA_4X
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -188,24 +213,27 @@ func _build_environment(world: Dictionary) -> void:
 	sun.rotation_degrees = Vector3(float(_cfg["sun_pitch"]), float(_cfg["sun_yaw"]), 0.0)
 	sun.shadow_enabled = bool(_cfg.get("shadows", true))
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 60.0
+	sun.directional_shadow_max_distance = float(_cfg.get("shadow_distance", 45.0))
+	sun.shadow_blur = 1.6
 	add_child(sun)
+	RenderingServer.directional_shadow_atlas_set_size(int(_cfg.get("shadow_size", 4096)), true)
+	match str(_cfg.get("shadow_filter", "high")):
+		"low":
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+		"medium":
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+		_:
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
 
 
 func _build_ground() -> void:
 	var size := float(_cfg.get("ground_size", 400.0))
 	var color := _col(_cfg["ground"])
-	# Pola kotak halus supaya gerakan terlihat jelas saat kamera mengikuti karakter.
-	var img := Image.create(128, 128, false, Image.FORMAT_RGB8)
-	img.fill(color)
-	var dark := color.darkened(0.08)
-	img.fill_rect(Rect2i(64, 0, 64, 64), dark)
-	img.fill_rect(Rect2i(0, 64, 64, 64), dark)
-	img.generate_mipmaps()
+	# Tekstur tanah: bercak besar + butiran halus, diulang tiap 16 m.
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.albedo_texture = Scenery.ground_texture(color)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	m.uv1_scale = Vector3(size / 4.0, size / 4.0, 1.0)
+	m.uv1_scale = Vector3(size / 16.0, size / 16.0, 1.0)
 	m.roughness = 1.0
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(size, size)
@@ -216,6 +244,35 @@ func _build_ground() -> void:
 
 
 # ---------------------------------------------------------------- benda
+
+func _note_avoid(p: Dictionary, avoid: Array) -> void:
+	# Catat area yang tidak boleh ditumbuhi rumput dan bunga (jalan, rumah, kolam, dll).
+	var kind := str(p.get("type", "box"))
+	var pos := _v3(p.get("pos"))
+	var sc := float(p.get("scale", 1.0))
+	var rot := deg_to_rad(float(p.get("rot", 0.0)))
+	match kind:
+		"road", "path", "box", "house", "fence", "bench":
+			var sz := Vector3(1, 1, 1)
+			if kind == "road":
+				sz = Vector3(5, 0.02, 30)
+			elif kind == "path":
+				sz = Vector3(2, 0.02, 20)
+			elif kind == "house":
+				sz = Vector3(4, 2.6, 4)
+			elif kind == "fence":
+				sz = Vector3(float(p.get("length", 4.0)), 1, 0.3)
+			elif kind == "bench":
+				sz = Vector3(1.8, 1, 0.6)
+			sz = _v3(p.get("size"), sz)
+			var pad := 0.9 if kind == "house" else 0.15
+			avoid.append({"t": "r", "x": pos.x, "z": pos.z, "rot": rot,
+				"hx": sz.x * sc / 2.0 + pad, "hz": sz.z * sc / 2.0 + pad})
+		"pond":
+			avoid.append({"t": "c", "x": pos.x, "z": pos.z, "r": (float(p.get("radius", 3.0)) + 0.5) * sc})
+		"tree", "rock", "bush", "lamp", "sphere", "cylinder", "cone":
+			avoid.append({"t": "c", "x": pos.x, "z": pos.z, "r": 0.9 * sc})
+
 
 func _build_prop(p: Dictionary) -> void:
 	var kind := str(p.get("type", "box"))
@@ -236,6 +293,10 @@ func _build_prop(p: Dictionary) -> void:
 				def = Vector3(2, 0.02, 20)
 			var sz := _v3(p.get("size"), def)
 			_mesh(root, _box(sz), color, Vector3(0, sz.y / 2.0, 0))
+			if kind == "road" and bool(p.get("lines", true)):
+				for i in int(sz.z / 3.0):
+					var zz := -sz.z / 2.0 + 1.5 + float(i) * 3.0
+					_mesh(root, _box(Vector3(0.14, 0.012, 1.4)), Color("#F2F2F2"), Vector3(0, sz.y + 0.006, zz))
 		"sphere":
 			var r := float(p.get("radius", 0.5))
 			_mesh(root, _sphere(r), color, Vector3(0, r, 0))
@@ -249,9 +310,15 @@ func _build_prop(p: Dictionary) -> void:
 			_mesh(root, _cyl(r, 0.0, h), color, Vector3(0, h / 2.0, 0))
 		"tree":
 			_mesh(root, _cyl(0.26, 0.2, 1.6, 8), _col(p.get("trunk"), "#6B4A2B"), Vector3(0, 0.8, 0))
-			_mesh(root, _cyl(1.35, 0.0, 2.0, 8), color, Vector3(0, 2.3, 0))
-			_mesh(root, _cyl(1.05, 0.0, 1.8, 8), color.lightened(0.06), Vector3(0, 3.3, 0))
-			_mesh(root, _cyl(0.7, 0.0, 1.5, 8), color.lightened(0.12), Vector3(0, 4.2, 0))
+			if str(p.get("shape", "pine")) == "round":
+				_mesh(root, _sphere(1.3, 12, 7), color, Vector3(0, 2.7, 0))
+				_mesh(root, _sphere(0.95, 12, 7), color.lightened(0.07), Vector3(0.75, 2.3, 0.3))
+				_mesh(root, _sphere(0.9, 12, 7), color.darkened(0.05), Vector3(-0.7, 2.4, -0.35))
+				_mesh(root, _sphere(0.8, 12, 7), color.lightened(0.1), Vector3(0.1, 3.4, -0.1))
+			else:
+				_mesh(root, _cyl(1.35, 0.0, 2.0, 8), color, Vector3(0, 2.3, 0))
+				_mesh(root, _cyl(1.05, 0.0, 1.8, 8), color.lightened(0.06), Vector3(0, 3.3, 0))
+				_mesh(root, _cyl(0.7, 0.0, 1.5, 8), color.lightened(0.12), Vector3(0, 4.2, 0))
 		"house":
 			var sz := _v3(p.get("size"), Vector3(4, 2.6, 4))
 			var wall := _col(p.get("wall"), "#EADFCB")
@@ -261,11 +328,22 @@ func _build_prop(p: Dictionary) -> void:
 			roof.size = Vector3(sz.x + 0.7, roof_h, sz.z + 0.7)
 			_mesh(root, roof, color, Vector3(0, sz.y + roof_h / 2.0, 0))
 			# Pintu dan jendela ada di sisi +Z (menghadap kamera bawaan).
-			_mesh(root, _box(Vector3(0.9, 1.6, 0.1)), Color("#5B3A29"), Vector3(0, 0.8, sz.z / 2.0 + 0.02))
+			var fz := sz.z / 2.0
+			var trim := Color("#F4F1EA")
+			_mesh(root, _box(Vector3(1.1, 1.75, 0.08)), trim, Vector3(0, 0.875, fz + 0.01))
+			_mesh(root, _box(Vector3(0.9, 1.6, 0.1)), Color("#5B3A29"), Vector3(0, 0.8, fz + 0.03))
+			_mesh(root, _sphere(0.05, 8, 5), Color("#E0B040"), Vector3(0.3, 0.8, fz + 0.1))
+			_mesh(root, _box(Vector3(1.6, 0.12, 0.7)), Color("#9A9A9A"), Vector3(0, 0.06, fz + 0.35))
 			var lit := bool(p.get("lit", night))
 			var glass := Color("#FFD98A") if lit else Color("#BFE3FF")
 			for sx in [-1.0, 1.0]:
-				_mesh(root, _box(Vector3(0.8, 0.8, 0.1)), glass, Vector3(sx * sz.x * 0.3, sz.y * 0.62, sz.z / 2.0 + 0.02), lit)
+				var wp := Vector3(sx * sz.x * 0.3, sz.y * 0.62, fz)
+				_mesh(root, _box(Vector3(1.05, 1.05, 0.08)), trim, wp + Vector3(0, 0, 0.01))
+				_mesh(root, _box(Vector3(0.85, 0.85, 0.1)), glass, wp + Vector3(0, 0, 0.03), lit)
+				_mesh(root, _box(Vector3(0.05, 0.85, 0.12)), trim, wp + Vector3(0, 0, 0.04))
+				_mesh(root, _box(Vector3(0.85, 0.05, 0.12)), trim, wp + Vector3(0, 0, 0.04))
+			_mesh(root, _box(Vector3(0.55, 1.3, 0.55)), Color("#8C4A3A"),
+				Vector3(sz.x * 0.25, sz.y + roof_h * 0.6, -sz.z * 0.2))
 		"rock":
 			var mi := _mesh(root, _sphere(0.8, 7, 4), color, Vector3(0, 0.3, 0))
 			mi.scale = Vector3(1.0, 0.7, 0.9)
@@ -298,6 +376,38 @@ func _build_prop(p: Dictionary) -> void:
 			var h := float(p.get("height", 16.0))
 			_mesh(root, _cyl(r, 0.0, h, 6), color, Vector3(0, h / 2.0, 0))
 			_mesh(root, _cyl(r * 0.33, 0.0, h * 0.33, 6), Color("#F4F7FA"), Vector3(0, h * 0.835, 0))
+			_mesh(root, _cyl(r * 0.55, 0.0, h * 0.68, 7), color.darkened(0.06), Vector3(r * 0.75, h * 0.34, r * 0.15))
+		"bush":
+			_mesh(root, _sphere(0.7, 10, 6), color, Vector3(0, 0.45, 0))
+			_mesh(root, _sphere(0.5, 10, 6), color.lightened(0.08), Vector3(0.6, 0.35, 0.15))
+			_mesh(root, _sphere(0.45, 10, 6), color.darkened(0.06), Vector3(-0.55, 0.32, -0.1))
+		"fence":
+			var length := maxf(float(p.get("length", 4.0)), 1.0)
+			var posts := int(round(length)) + 1
+			for i in posts:
+				var fx := -length / 2.0 + length * float(i) / float(posts - 1)
+				_mesh(root, _box(Vector3(0.1, 0.95, 0.1)), color, Vector3(fx, 0.475, 0))
+			_mesh(root, _box(Vector3(length, 0.07, 0.04)), color.lightened(0.05), Vector3(0, 0.35, 0))
+			_mesh(root, _box(Vector3(length, 0.07, 0.04)), color.lightened(0.05), Vector3(0, 0.7, 0))
+		"pond":
+			var r := float(p.get("radius", 3.0))
+			_mesh(root, _cyl(r + 0.35, r + 0.35, 0.09, 28), Color("#8E8E8E"), Vector3(0, 0.04, 0))
+			var water := MeshInstance3D.new()
+			water.mesh = _cyl(r, r, 0.1, 28)
+			var wm := StandardMaterial3D.new()
+			wm.albedo_color = color
+			wm.roughness = 0.12
+			wm.metallic = 0.15
+			water.material_override = wm
+			water.position = Vector3(0, 0.05, 0)
+			root.add_child(water)
+		"flower":
+			var palette := ["#FF6B6B", "#FFE066", "#FF8FB1", "#B58CFF", "#FFFFFF"]
+			for i in 7:
+				var fang := TAU * float(i) / 7.0
+				var fp := Vector3(cos(fang) * 0.35, 0, sin(fang) * 0.35)
+				_mesh(root, _cyl(0.012, 0.012, 0.35, 4), Color("#3C7A3A"), fp + Vector3(0, 0.175, 0))
+				_mesh(root, _sphere(0.09, 8, 5), Color.from_string(palette[i % palette.size()], Color.WHITE), fp + Vector3(0, 0.38, 0))
 		_:
 			push_warning("Tipe benda tidak dikenal, dilewati: " + kind)
 			root.queue_free()
@@ -345,65 +455,24 @@ func _parse_actor_keys(a: Dictionary) -> Array:
 
 
 func _make_character(a: Dictionary) -> Dictionary:
-	var shirt := _col(a.get("color"), "#E74C3C")
-	var skin := _col(a.get("skin"), "#E8B98F")
-	var hair := _col(a.get("hair"), "#2B1B12")
-	var pants := _col(a.get("pants"), "#2C3E50")
-	var shoes := Color("#1E1E24")
-
-	var root := Node3D.new()
-	root.scale = Vector3.ONE * float(a.get("scale", 1.0))
-
-	# Kaki: pivot di pinggul (tinggi 0.8 m).
-	var legs := {}
-	for side in [-1, 1]:
-		var leg := Node3D.new()
-		leg.position = Vector3(side * 0.15, 0.8, 0)
-		root.add_child(leg)
-		_mesh(leg, _box(Vector3(0.24, 0.7, 0.26)), pants, Vector3(0, -0.35, 0))
-		_mesh(leg, _box(Vector3(0.26, 0.12, 0.38)), shoes, Vector3(0, -0.74, -0.05))
-		legs[side] = leg
-
-	# Badan: pivot di pinggul supaya bisa condong ke depan.
-	var body := Node3D.new()
-	body.position = Vector3(0, 0.8, 0)
-	root.add_child(body)
-	_mesh(body, _box(Vector3(0.56, 0.2, 0.31)), pants, Vector3(0, 0.08, 0))
-	_mesh(body, _box(Vector3(0.58, 0.55, 0.32)), shirt, Vector3(0, 0.37, 0))
-
-	var arms := {}
-	for side in [-1, 1]:
-		var arm := Node3D.new()
-		arm.position = Vector3(side * 0.4, 0.58, 0)
-		body.add_child(arm)
-		_mesh(arm, _box(Vector3(0.19, 0.3, 0.19)), shirt, Vector3(0, -0.15, 0))
-		_mesh(arm, _box(Vector3(0.16, 0.3, 0.16)), skin, Vector3(0, -0.45, 0))
-		arms[side] = arm
-
-	var head := Node3D.new()
-	head.position = Vector3(0, 0.68, 0)
-	body.add_child(head)
-	_mesh(head, _sphere(0.22), skin, Vector3(0, 0.24, 0))
-	_mesh(head, _sphere(0.235), hair, Vector3(0, 0.30, 0.035))
-	for sx in [-0.085, 0.085]:
-		_mesh(head, _sphere(0.034, 8, 4), Color("#15151A"), Vector3(sx, 0.27, -0.205))
-	_mesh(head, _box(Vector3(0.1, 0.022, 0.02)), Color("#A8403A"), Vector3(0, 0.16, -0.205))
-
+	var rig := CharacterBuilder.build(a)
+	var root: Node3D = rig["root"]
 	# Nama di atas kepala (opsional) dan balon bicara.
 	var name_text := str(a.get("label", ""))
+	var tall := a.get("hat") != null or str(a.get("hairstyle", "")) in ["bun", "spiky"]
+	var top := 2.25 if tall else 2.15
 	if name_text != "":
 		var tag := _label3d(name_text, 36, Color("#FFE08A"))
-		tag.position = Vector3(0, 2.15, 0)
+		tag.position = Vector3(0, top, 0)
 		root.add_child(tag)
 	var bubble := _label3d("", 44, Color.WHITE)
 	bubble.width = 520.0
 	bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	bubble.position = Vector3(0, 2.45 if name_text != "" else 2.2, 0)
+	bubble.position = Vector3(0, top + 0.3 if name_text != "" else top + 0.05, 0)
 	bubble.visible = false
 	root.add_child(bubble)
-
-	return {"root": root, "ll": legs[-1], "lr": legs[1], "al": arms[-1], "ar": arms[1],
-		"head": head, "body": body, "bubble": bubble}
+	rig["bubble"] = bubble
+	return rig
 
 
 func _label3d(text: String, size: int, color: Color) -> Label3D:
@@ -504,6 +573,10 @@ func _update_camera(t: float) -> void:
 			}
 	var pos: Vector3 = state["pos"]
 	var look: Vector3 = state["look"]
+	var sway := float(_cfg.get("sway", 0.6))
+	if sway > 0.0:
+		pos += Vector3(sin(t * 0.9) * 0.04, sin(t * 1.3) * 0.03, cos(t * 0.7) * 0.03) * sway
+		look += Vector3(sin(t * 0.6 + 1.0) * 0.05, sin(t * 0.8) * 0.03, 0.0) * sway
 	cam.fov = state["fov"]
 	var dir := look - pos
 	if dir.length() < 0.001:
