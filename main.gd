@@ -43,8 +43,34 @@ func _ready() -> void:
         world3d = world_script.new()
         add_child(world3d)
         world3d.setup(parsed, duration)
+        var wd = parsed.get("world", {})
+        if typeof(wd) != TYPE_DICTIONARY or bool(wd.get("vignette", true)):
+            _add_vignette()
     for item in parsed.get("items", []):
         _build_item(item)
+
+
+func _add_vignette() -> void:
+    # Tepi layar sedikit digelapkan supaya mata tertuju ke tengah (efek sinematik).
+    var grad := Gradient.new()
+    grad.set_color(0, Color(0, 0, 0, 0))
+    grad.set_color(1, Color(0, 0, 0, 0.38))
+    grad.set_offset(0, 0.65)
+    grad.set_offset(1, 1.0)
+    var tex := GradientTexture2D.new()
+    tex.gradient = grad
+    tex.fill = GradientTexture2D.FILL_RADIAL
+    tex.fill_from = Vector2(0.5, 0.5)
+    tex.fill_to = Vector2(1.0, 0.5)
+    tex.width = 256
+    tex.height = 144
+    var rect := TextureRect.new()
+    rect.texture = tex
+    rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    rect.stretch_mode = TextureRect.STRETCH_SCALE
+    rect.size = Vector2(1280, 720)
+    rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    add_child(rect)
 
 
 func _load_texture(src: String) -> Texture2D:
@@ -62,6 +88,7 @@ func _load_texture(src: String) -> Texture2D:
 func _build_item(item: Dictionary) -> void:
     var node: Control
     var kind := str(item.get("type", "text"))
+    var x_shift := 0.0
     if kind == "rect":
         var rect := ColorRect.new()
         rect.color = Color.html(str(item.get("color", "#ffffff")))
@@ -86,7 +113,25 @@ func _build_item(item: Dictionary) -> void:
         label.add_theme_color_override("font_outline_color", Color.BLACK)
         label.add_theme_constant_override("outline_size", int(item.get("outline", 8)))
         label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-        label.custom_minimum_size = Vector2(float(item.get("w", 1280)), 0)
+        var box_w := float(item.get("w", 1280))
+        # Latar gelap lembut di belakang subtitle (otomatis untuk narasi di adegan 3D).
+        # Lebar dihitung dulu lalu diatur satu kali: Label menahan ukuran lama bila diubah dua kali.
+        if bool(item.get("bg", world3d != null and bool(item.get("narrate", false)))):
+            var sb := StyleBoxFlat.new()
+            sb.bg_color = Color(0, 0, 0, 0.5)
+            sb.set_corner_radius_all(18)
+            sb.content_margin_left = 28.0
+            sb.content_margin_right = 28.0
+            sb.content_margin_top = 10.0
+            sb.content_margin_bottom = 12.0
+            label.add_theme_stylebox_override("normal", sb)
+            var font := label.get_theme_default_font()
+            var text_w := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(item.get("size", 48))).x + 72.0
+            var full_w := box_w
+            box_w = minf(text_w, full_w)
+            if str(item.get("align", "center")) == "center":
+                x_shift = (full_w - box_w) / 2.0
+        label.custom_minimum_size = Vector2(box_w, 0)
         label.size = label.custom_minimum_size
         match str(item.get("align", "center")):
             "left":
@@ -96,7 +141,7 @@ func _build_item(item: Dictionary) -> void:
             _:
                 label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
         node = label
-    var base := Vector2(float(item.get("x", 0)), float(item.get("y", 0)))
+    var base := Vector2(float(item.get("x", 0)) + x_shift, float(item.get("y", 0)))
     var target := Vector2(float(item.get("to_x", base.x)), float(item.get("to_y", base.y)))
     node.position = base
     node.visible = false
