@@ -35,13 +35,22 @@ Kotak **Cerita** sekarang membuat adegan 3D secara bawaan. Awali cerita dengan `
 Satuan detik dan meter. Depan = -Z, kanan = +X, atas = +Y. Kamera bawaan ada di +Z, jadi `"face": 180` berarti karakter menghadap kamera.
 
 - `world`: `preset` (`day`, `sunset`, `night`, `overcast`), `fit` + `timeline` (gerakan 3D menyesuaikan panjang narasi), dan opsi `ground`, `sky_top`, `sky_horizon`, `sun_energy`, `ambient`, `fog_density`, `shadows`, `exposure`, `tonemap`, `ground_size`.
-- `props`: `pos` (titik di tanah), `rot`, `scale`, `color`. Jenis: `tree`, `house` (`wall`, `size`, `lit`), `rock`, `lamp` (`light`), `bench`, `box`/`road`/`path` (`size`), `sphere` (`radius`), `cylinder`, `cone`, `cloud`, `mountain`.
-- `actors`: `id`, `label` (nama di atas kepala), `color` (baju), `pants`, `skin`, `hair`, `scale`, dan `keys`:
+  Opsi tampilan (semua opsional, sudah bagus secara bawaan):
+  - `grass` (jumlah rumpun rumput, bawaan 2600), `flowers` (bunga kecil, bawaan 260), `scatter_radius`, `scatter_center` `[x, z]`. Rumput dan bunga tidak tumbuh di atas rumah, jalan, kolam, dan benda lain.
+  - `glow` (cahaya lembut, `true`/`false`), `bloom`, `saturation` (1.04), `contrast` (1.05).
+  - `msaa`: `off`, `2x`, `4x` (bawaan), `8x`. Menghaluskan tepi benda.
+  - `shadow_distance`, `shadow_size`, `shadow_filter` (`low`, `medium`, `high`).
+  - `sway`: goyangan kamera halus ala kamera genggam (0 untuk mematikan, bawaan 0.6).
+  - `vignette`: `false` untuk mematikan pinggiran gelap di layar.
+  Kalau render terasa lama, matikan `glow`, turunkan `msaa` ke `off`, dan kurangi `grass`.
+- `props`: `pos` (titik di tanah), `rot`, `scale`, `color`. Jenis: `tree` (`shape`: `pine` atau `round`), `house` (`wall`, `size`, `lit`), `rock`, `lamp` (`light`), `bench`, `bush`, `fence` (`length`), `pond` (`radius`), `flower`, `box`/`road`/`path` (`size`, jalan punya garis putus-putus), `sphere` (`radius`), `cylinder`, `cone`, `cloud`, `mountain`.
+- `actors`: `id`, `label` (nama di atas kepala), `color` (baju), `pants`, `skin`, `hair`, `shoes`, `scale`, `hairstyle` (`short`, `long`, `bun`, `spiky`, `ponytail`, `bald`), `outfit` (`tshirt`, `dress`), `hat` (warna topi), dan `keys`:
   - tiap kunci: `t`, `pos`, `anim`, `face` (derajat, id karakter, atau titik `[x,y,z]`), `say` (balon bicara).
   - `anim`: `auto` (jalan/lari/diam mengikuti gerakan), `idle`, `walk`, `run`, `wave`, `cheer`, `jump`, `dance`, `sit`, `sad`, `point`, `talk`.
 - `camera.keys`: `t`, `pos`, `look`, `fov`, `cut`, `follow` + `offset`, `look_actor`, `orbit` (`target`, `radius`, `height`, `angle`, `speed`).
+- `items` (subtitle): pada adegan 3D, teks `narrate` otomatis diberi kotak gelap transparan yang lebarnya pas dengan teks. Tulis `"bg": false` untuk mematikannya.
 
-Render 3D memakai CPU (tanpa GPU), jadi video panjang butuh beberapa menit. Gunakan kolom **preview** (mis. `10`) untuk uji cepat.
+Render 3D memakai CPU (tanpa GPU), jadi video panjang butuh beberapa menit (kira-kira 0,7 detik per frame di komputer 2 inti, lebih cepat di server GitHub). Gunakan kolom **preview** (mis. `10`) untuk uji cepat.
 
 ## Tab Video di editor Godot (versi 0.1)
 Folder `addons/video_tab` menambah tab **Video** di editor Godot (di sebelah 2D, 3D, Script).
