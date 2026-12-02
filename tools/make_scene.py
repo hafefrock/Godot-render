@@ -54,14 +54,21 @@ world.preset: "day", "sunset", "night", atau "overcast". "timeline" = panjang ad
 Semua "t" di actors dan camera memakai skala timeline itu.
 
 props (maksimal 60), tiap benda: {"type":..., "pos":[x,0,z], "rot": derajat, "scale": angka, "color": "#RRGGBB"}
-  Jenis: tree, house (pintu di sisi +Z, field "wall" untuk warna dinding), rock, lamp, bench,
+  Jenis: tree (field "shape": "pine" untuk pinus atau "round" untuk pohon bulat), house (pintu di sisi +Z, field "wall" untuk warna dinding),
+  rock, lamp, bench, bush (semak), fence (pagar, field "length" dalam meter), pond (kolam, field "radius"), flower (kelompok bunga),
   box/road/path (field "size":[lebar,tinggi,panjang]), sphere (radius), cylinder (radius,height),
   cone (radius,height), cloud (taruh tinggi, y=25 sampai 45), mountain (radius,height; taruh jauh, z=-80 sampai -110).
+  Rumput dan bunga kecil di tanah ditambahkan otomatis, jadi tidak perlu dibuat sendiri.
+  Untuk jalan: {"type":"road","pos":[0,0,-14],"size":[5,0.02,60]} (garis putus-putus otomatis).
+  Campur pohon pinus dan bulat, tambahkan semak, pagar di depan rumah, dan satu kolam supaya dunia terlihat hidup.
   "pos" adalah titik di tanah (dasar benda). Sebar benda agar dunia terlihat hidup, tapi jangan taruh di atas karakter.
 
 actors (1 sampai 4), tiap karakter:
   {"id":"budi","label":"Budi","color":"#E74C3C","hair":"#2B1B12","pants":"#2C3E50","skin":"#E8B98F",
+   "hairstyle":"short","outfit":"tshirt",
    "keys":[{"t":0,"pos":[x,0,z],"anim":"idle","face":180,"say":"teks balon bicara"}, ...]}
+  - "hairstyle": short, long, bun, spiky, ponytail, atau bald. "outfit": tshirt atau dress. "hat": "#RRGGBB" bila memakai topi (opsional).
+  - Buat tiap karakter tampak berbeda: gaya rambut, warna rambut, dan pakaian tidak boleh sama semua.
   - Posisi diinterpolasi lurus antar kunci. Karakter yang berpindah posisi otomatis berjalan (anim "auto"),
     lari bila lebih dari 3,6 m/s. Jalan wajar: 1,2 sampai 2 m/s.
   - anim: auto, idle, walk, run, wave, cheer, jump, dance, sit, sad, point, talk.
@@ -96,7 +103,10 @@ Cerita:
 ALLOWED_TYPES = {"text", "rect", "image"}
 THREE_D_KEYS = ("world", "props", "actors", "camera")
 ALLOWED_PROPS = {"box", "road", "path", "sphere", "cylinder", "cone", "tree", "house",
-                 "rock", "lamp", "bench", "cloud", "mountain"}
+                 "rock", "lamp", "bench", "cloud", "mountain", "bush", "fence", "pond", "flower"}
+ALLOWED_HAIRSTYLES = {"short", "long", "bun", "spiky", "ponytail", "bald"}
+ALLOWED_OUTFITS = {"tshirt", "dress"}
+ALLOWED_SHAPES = {"pine", "round"}
 ALLOWED_ANIMS = {"auto", "idle", "walk", "run", "wave", "cheer", "jump", "dance",
                  "sit", "sad", "point", "talk"}
 ALLOWED_PRESETS = {"day", "sunset", "night", "overcast"}
@@ -202,6 +212,11 @@ def sanitize_3d(scene):
         if not isinstance(p, dict) or p.get("type") not in ALLOWED_PROPS:
             continue
         _clean_vecs(p, ("pos", "size"))
+        if p.get("type") == "tree" and p.get("shape") not in ALLOWED_SHAPES:
+            p.pop("shape", None)
+        for fld in ("length", "radius", "scale"):
+            if fld in p:
+                p[fld] = min(80.0, max(0.05, _num(p[fld], 1.0)))
         props.append(p)
     scene["props"] = props[:MAX_PROPS]
 
@@ -214,6 +229,12 @@ def sanitize_3d(scene):
             aid += "_"
         seen.add(aid)
         a["id"] = aid
+        if a.get("hairstyle") not in ALLOWED_HAIRSTYLES:
+            a.pop("hairstyle", None)
+        if a.get("outfit") not in ALLOWED_OUTFITS:
+            a.pop("outfit", None)
+        if a.get("hat") is not None and not isinstance(a.get("hat"), str):
+            a.pop("hat", None)
         _clean_vecs(a, ("pos",))
         keys = []
         for k in a.get("keys") or []:
