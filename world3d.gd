@@ -1,6 +1,6 @@
 extends Node3D
 # Dunia 3D sederhana untuk adegan JSON: karakter dari bentuk dasar (kapsul, bola, kotak),
-# ruangan, benda, kamera, dan lampu. Dibuat dan dipanggil dari main.gd.
+# ruangan, benda, model .gltf, kamera, dan lampu. Dibuat dan dipanggil dari main.gd.
 #
 # Tipe item yang dikenal (semua posisi dalam meter, Y ke atas, depan karakter = +Z):
 #   room3d    ruangan: size [w,h,d], floor, wall
@@ -9,6 +9,8 @@ extends Node3D
 #             pants, coat, glasses, prop, pose
 #   camera3d  kamera: pos, look, to_pos, to_look, fov, auto (potong ke yang bicara)
 #   light3d   lampu titik: pos, color, to_color, energy, range, flash (kedip per detik)
+#   model3d   model .gltf/.glb dari repo: src ("assets/Nama.gltf"), pos, rot (derajat), scale
+#             (angka atau [x,y,z]), spin, to_pos
 # Semua boleh punya start dan end (detik). Tanpa end, tampil sampai video selesai.
 
 var chars := {}
@@ -19,6 +21,7 @@ var speech: Array = []
 var duration := 5.0
 var camera: Camera3D
 var outline_mat: StandardMaterial3D
+var model_cache := {}
 
 
 func setup(bg: Color, total: float) -> void:
@@ -60,6 +63,8 @@ func add_item(item: Dictionary) -> void:
             _add_camera(item)
         "light3d":
             _add_light(item)
+        "model3d":
+            _add_model(item)
 
 
 # ---------- pembantu ----------
@@ -220,6 +225,66 @@ func _add_light(item: Dictionary) -> void:
         "to_color": _col(item.get("to_color", item.get("color")), "#FFFFFF"),
         "energy": float(item.get("energy", 2.0)),
         "flash": float(item.get("flash", 0.0)),
+    })
+
+
+# ---------- model .gltf / .glb ----------
+
+func _scale3(v) -> Vector3:
+    if typeof(v) == TYPE_ARRAY:
+        return _vec(v, Vector3.ONE)
+    if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+        return Vector3.ONE * float(v)
+    return Vector3.ONE
+
+
+func _load_model(src: String) -> Node:
+    if model_cache.has(src):
+        return model_cache[src]
+    var path := src
+    if not src.begins_with("/"):
+        path = ProjectSettings.globalize_path("res://" + src.trim_prefix("res://"))
+    var doc := GLTFDocument.new()
+    var state := GLTFState.new()
+    var err := doc.append_from_file(path, state, 0, path.get_base_dir())
+    var root: Node = null
+    if err == OK:
+        root = doc.generate_scene(state)
+    if root == null:
+        push_warning("Model gagal dimuat, dilewati: " + src)
+    else:
+        _fix_materials(root)
+    model_cache[src] = root
+    return root
+
+
+func _fix_materials(n: Node) -> void:
+    # Warna titik (vertex color) di kit ini adalah topeng campuran, bukan warna: matikan.
+    if n is MeshInstance3D:
+        var mi := n as MeshInstance3D
+        if mi.mesh != null:
+            for i in range(mi.mesh.get_surface_count()):
+                var m := mi.mesh.surface_get_material(i)
+                if m is BaseMaterial3D:
+                    (m as BaseMaterial3D).vertex_color_use_as_albedo = false
+    for c in n.get_children():
+        _fix_materials(c)
+
+
+func _add_model(item: Dictionary) -> void:
+    var tpl := _load_model(str(item.get("src", "")))
+    if tpl == null:
+        return
+    var n := Node3D.new()
+    n.scale = _scale3(item.get("scale"))
+    add_child(n)
+    n.add_child(tpl.duplicate())
+    var base := _vec(item.get("pos"), Vector3.ZERO)
+    props.append({
+        "node": n, "win": _window(item), "base": base,
+        "to": _vec(item.get("to_pos"), base),
+        "rot": _vec(item.get("rot"), Vector3.ZERO),
+        "spin": float(item.get("spin", 0.0)),
     })
 
 
