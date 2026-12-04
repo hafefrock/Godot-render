@@ -55,7 +55,7 @@ func _ready() -> void:
     var speech: Array = []
     for item in all_items:
         var kind := str(item.get("type", "text"))
-        if kind in ["char3d", "box3d", "room3d", "camera3d", "light3d"]:
+        if kind in ["char3d", "box3d", "room3d", "camera3d", "light3d", "model3d"]:
             if world == null:
                 world = preload("res://world3d.gd").new()
                 add_child(world)
