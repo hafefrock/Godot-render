@@ -57,22 +57,24 @@ SCENE_FILE="build/scene_timed.json"
 # 3. Siapkan cache proyek (boleh gagal, tidak fatal).
 "$GODOT" --headless --path . --import || true
 
-# 4. Render tiap frame jadi PNG lewat layar virtual.
+# 4. Render lewat layar virtual, langsung ke satu file AVI (MJPEG).
 xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --path . \
   --rendering-driver opengl3 --audio-driver Dummy \
-  --write-movie "$PWD/frames/out.png" --fixed-fps "$FPS" \
+  --write-movie "$PWD/frames/out.avi" --fixed-fps "$FPS" \
   -- --scene="$PWD/$SCENE_FILE"
 
-echo "Jumlah frame: $(ls frames/*.png | wc -l)"
+echo "Hasil Godot: $(ls -la frames/out.avi)"
 
-# 5. Gabungkan jadi mp4 (H.264), dengan suara bila ada.
+# 5. Ubah AVI (MJPEG) jadi mp4 (H.264), dengan suara narasi bila ada.
+#    Suara bawaan AVI dari Godot (hening) dibuang.
 if [ -n "$AUDIO" ]; then
-  ffmpeg -y -framerate "$FPS" -pattern_type glob -i 'frames/out*.png' -i "$AUDIO" \
-    -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 160k \
+  ffmpeg -y -i frames/out.avi -i "$AUDIO" -map 0:v:0 -map 1:a:0 \
+    -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -c:a aac -b:a 160k \
     -af apad -shortest -movflags +faststart "$OUT"
 else
-  ffmpeg -y -framerate "$FPS" -pattern_type glob -i 'frames/out*.png' \
-    -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart "$OUT"
+  ffmpeg -y -i frames/out.avi -an \
+    -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p \
+    -movflags +faststart "$OUT"
 fi
 
 echo "Selesai: $OUT"
