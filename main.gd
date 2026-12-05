@@ -63,13 +63,11 @@ func _ready() -> void:
             world.add_item(item)
             continue
         _build_item(item)
-        if kind == "text" and str(item.get("speaker", "")) != "":
-            speech.append({
-                "speaker": str(item.get("speaker")),
-                "start": float(item.get("start", 0.0)),
-                "end": float(item.get("end", duration)),
-                "pose": str(item.get("pose", "")),
-            })
+        if kind == "text" and bool(item.get("narrate", false)):
+            var line: Dictionary = item.duplicate()
+            line["start"] = float(item.get("start", 0.0))
+            line["end"] = float(item.get("end", duration))
+            speech.append(line)
     if world != null:
         world.speech = speech
 
@@ -143,7 +141,7 @@ func _build_item(item: Dictionary) -> void:
 func _process(delta: float) -> void:
     time += delta
     if world != null:
-        world.update_world(time)
+        world.update_world(time, delta)
     for e in entries:
         var node: Control = e["node"]
         var active: bool = time >= e["start"] and time < e["end"]
