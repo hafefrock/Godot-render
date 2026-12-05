@@ -5,13 +5,23 @@ extends Node3D
 # Tipe item yang dikenal (semua posisi dalam meter, Y ke atas, depan karakter = +Z):
 #   room3d    ruangan: size [w,h,d], floor, wall
 #   box3d     benda: shape box|sphere|cylinder, pos, size, color, glow, rot, spin, to_pos
-#   char3d    karakter: name, pos, to_pos, rot_y, scale, skin, hair, hair_style, outfit,
-#             pants, coat, glasses, prop, pose
-#   camera3d  kamera: pos, look, to_pos, to_look, fov, auto (potong ke yang bicara)
+#   char3d    karakter: name, pos, rot_y, scale, skin, hair, hair_style, outfit, pants,
+#             coat, glasses, pose
+#   camera3d  kamera lebar: pos, look, to_pos, to_look, fov (boleh punya loc)
 #   light3d   lampu titik: pos, color, to_color, energy, range, flash (kedip per detik)
-#   model3d   model .gltf/.glb dari repo: src ("assets/Nama.gltf"), pos, rot (derajat), scale
-#             (angka atau [x,y,z]), spin, to_pos
-# Semua boleh punya start dan end (detik). Tanpa end, tampil sampai video selesai.
+#   model3d   model .gltf/.glb dari repo: src ("assets/Nama.gltf"), pos, rot, scale, spin
+# Semua item 3D boleh punya: loc (tampil hanya di lokasi itu), start/end, from_line/to_line.
+#
+# Arahan sutradara, ditulis di item teks "narrate": true (satu per kalimat naskah):
+#   speaker  siapa yang bicara          pose   gerak si pembicara (talk, smug, angry, panic,
+#   shot     bidikan: wide, close, push,        eat, hold, walk, run, cheer, point, shrug,
+#            pull, low, high, over, orbit,      laugh, facepalm, wave, think, scared)
+#            track, back, two, top; boleh    anim  {"nama":"pose"} gerak karakter lain
+#            "bidikan:nama"                  look  {"nama":"nama lain" atau "camera"}
+#   loc      pindah lokasi                   at    {"nama":[x,y,z]} pindah seketika
+#   bg       warna latar lokasi baru         move  {"nama":[x,y,z]} berjalan selama kalimat
+#   cut      "fade" atau "flash"             fx    "shake" (kamera bergoyang)
+#   fade_out true = layar menggelap di akhir kalimat
 
 var chars := {}
 var props: Array = []
@@ -22,11 +32,14 @@ var duration := 5.0
 var camera: Camera3D
 var outline_mat: StandardMaterial3D
 var model_cache := {}
+var env: Environment
+var overlay: ColorRect
+var cur_bg := ""
 
 
 func setup(bg: Color, total: float) -> void:
     duration = total
-    var env := Environment.new()
+    env = Environment.new()
     env.background_mode = Environment.BG_COLOR
     env.background_color = bg
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -45,6 +58,14 @@ func setup(bg: Color, total: float) -> void:
     camera.make_current()
     camera.look_at_from_position(Vector3(0, 1.6, 5.0), Vector3(0, 1.2, 0), Vector3.UP)
     get_viewport().msaa_3d = Viewport.MSAA_2X
+    var layer := CanvasLayer.new()
+    layer.layer = -1
+    add_child(layer)
+    overlay = ColorRect.new()
+    overlay.size = Vector2(1280, 720)
+    overlay.color = Color(0, 0, 0, 0)
+    overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    layer.add_child(overlay)
     outline_mat = StandardMaterial3D.new()
     outline_mat.albedo_color = Color(0.04, 0.04, 0.07)
     outline_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -153,11 +174,11 @@ func _torus(inner: float, outer: float) -> TorusMesh:
 
 # ---------- ruangan dan benda ----------
 
-func _static_box(pos: Vector3, size: Vector3, c: Color) -> void:
+func _static_box(parent: Node3D, pos: Vector3, size: Vector3, c: Color) -> void:
     var n := Node3D.new()
     n.position = pos
     n.scale = size
-    add_child(n)
+    parent.add_child(n)
     _part(n, _box(Vector3.ONE), c, Vector3.ZERO, false)
 
 
@@ -166,12 +187,18 @@ func _add_room(item: Dictionary) -> void:
     var floor_c := _col(item.get("floor"), "#4A4F5C")
     var wall_c := _col(item.get("wall"), "#2C3550")
     var t := 0.2
-    _static_box(Vector3(0, -t / 2.0, 0), Vector3(size.x, t, size.z), floor_c)
-    _static_box(Vector3(0, size.y / 2.0, -size.z / 2.0), Vector3(size.x, size.y, t), wall_c)
-    _static_box(Vector3(-size.x / 2.0, size.y / 2.0, 0), Vector3(t, size.y, size.z), wall_c.darkened(0.12))
-    _static_box(Vector3(size.x / 2.0, size.y / 2.0, 0), Vector3(t, size.y, size.z), wall_c.darkened(0.12))
+    var h := Node3D.new()
+    add_child(h)
+    _static_box(h, Vector3(0, -t / 2.0, 0), Vector3(size.x, t, size.z), floor_c)
+    _static_box(h, Vector3(0, size.y / 2.0, -size.z / 2.0), Vector3(size.x, size.y, t), wall_c)
+    _static_box(h, Vector3(-size.x / 2.0, size.y / 2.0, 0), Vector3(t, size.y, size.z), wall_c.darkened(0.12))
+    _static_box(h, Vector3(size.x / 2.0, size.y / 2.0, 0), Vector3(t, size.y, size.z), wall_c.darkened(0.12))
     if item.get("ceiling", false):
-        _static_box(Vector3(0, size.y + t / 2.0, 0), Vector3(size.x, t, size.z), wall_c.darkened(0.3))
+        _static_box(h, Vector3(0, size.y + t / 2.0, 0), Vector3(size.x, t, size.z), wall_c.darkened(0.3))
+    props.append({
+        "node": h, "win": _window(item), "base": Vector3.ZERO, "to": Vector3.ZERO,
+        "rot": Vector3.ZERO, "spin": 0.0, "loc": str(item.get("loc", "")),
+    })
 
 
 func _add_prop(item: Dictionary) -> void:
@@ -198,7 +225,7 @@ func _add_prop(item: Dictionary) -> void:
         "node": n, "win": _window(item), "base": base,
         "to": _vec(item.get("to_pos"), base),
         "rot": _vec(item.get("rot"), Vector3.ZERO),
-        "spin": float(item.get("spin", 0.0)),
+        "spin": float(item.get("spin", 0.0)), "loc": str(item.get("loc", "")),
     })
 
 
@@ -210,7 +237,7 @@ func _add_camera(item: Dictionary) -> void:
         "look": look, "to_look": _vec(item.get("to_look"), look),
         "fov": float(item.get("fov", 50.0)),
         "to_fov": float(item.get("to_fov", item.get("fov", 50.0))),
-        "auto": bool(item.get("auto", false)),
+        "auto": bool(item.get("auto", false)), "loc": str(item.get("loc", "")),
     })
 
 
@@ -224,7 +251,7 @@ func _add_light(item: Dictionary) -> void:
         "node": l, "win": _window(item), "color": c,
         "to_color": _col(item.get("to_color", item.get("color")), "#FFFFFF"),
         "energy": float(item.get("energy", 2.0)),
-        "flash": float(item.get("flash", 0.0)),
+        "flash": float(item.get("flash", 0.0)), "loc": str(item.get("loc", "")),
     })
 
 
@@ -284,7 +311,7 @@ func _add_model(item: Dictionary) -> void:
         "node": n, "win": _window(item), "base": base,
         "to": _vec(item.get("to_pos"), base),
         "rot": _vec(item.get("rot"), Vector3.ZERO),
-        "spin": float(item.get("spin", 0.0)),
+        "spin": float(item.get("spin", 0.0)), "loc": str(item.get("loc", "")),
     })
 
 
@@ -403,10 +430,12 @@ func _add_char(item: Dictionary) -> void:
         "prop": prop, "scale": sc, "base": base,
         "to": _vec(item.get("to_pos"), base), "win": _window(item),
         "pose": str(item.get("pose", "idle")), "rot_y": float(item.get("rot_y", 0.0)),
+        "yaw": deg_to_rad(float(item.get("rot_y", 0.0))),
+        "blink": float(cname.hash() % 97) / 29.0,
     }
 
 
-func _pose_char(c: Dictionary, pose: String, speaking: bool, t: float) -> void:
+func _pose_char(c: Dictionary, pose: String, speaking: bool, t: float, variant: int, walk_speed: float = 0.0) -> void:
     var body: Node3D = c["body"]
     var head: Node3D = c["head"]
     var mouth: Node3D = c["mouth"]
@@ -421,6 +450,7 @@ func _pose_char(c: Dictionary, pose: String, speaking: bool, t: float) -> void:
     var prop: Node3D = c["prop"]
 
     body.position = Vector3(0, sin(t * 2.0) * 0.012, 0)
+    body.rotation = Vector3.ZERO
     head.rotation = Vector3.ZERO
     arm_l.rotation = Vector3(0, 0, -0.08 + sin(t * 1.7) * 0.03)
     arm_r.rotation = Vector3(0, 0, 0.08 - sin(t * 1.7) * 0.03)
@@ -438,21 +468,39 @@ func _pose_char(c: Dictionary, pose: String, speaking: bool, t: float) -> void:
     match pose:
         "talk":
             head.rotation.z = sin(t * 2.2) * 0.06
-            arm_r.rotation = Vector3(-0.9 + sin(t * 4.0) * 0.35, 0, 0.12)
+            match variant % 4:
+                0:
+                    arm_r.rotation = Vector3(-0.9 + sin(t * 4.0) * 0.35, 0, 0.12)
+                1:
+                    arm_l.rotation = Vector3(-0.9 + sin(t * 4.5) * 0.35, 0, -0.12)
+                2:
+                    arm_l.rotation = Vector3(-0.6 + sin(t * 3.5) * 0.25, 0, -0.25)
+                    arm_r.rotation = Vector3(-0.6 + sin(t * 3.5 + 1.0) * 0.25, 0, 0.25)
+                _:
+                    head.rotation.x = sin(t * 5.0) * 0.08
+                    body.position.y += absf(sin(t * 5.0)) * 0.02
         "smug":
             head.rotation.z = sin(t * 1.5) * 0.05
             eye_l.scale = Vector3(1, 0.5, 1)
             eye_r.scale = Vector3(1, 0.5, 1)
             brow_r.position.y = 0.2
             brow_l.rotation.z = -0.25
-            arm_r.rotation = Vector3(-0.7 + sin(t * 3.0) * 0.25, 0, 0.12)
+            match variant % 3:
+                0:
+                    arm_r.rotation = Vector3(-0.7 + sin(t * 3.0) * 0.25, 0, 0.12)
+                1:
+                    arm_l.rotation = Vector3(-0.7 + sin(t * 3.0) * 0.25, 0, -0.12)
+                _:
+                    arm_l.rotation = Vector3(-0.3, 0, -0.5)
+                    arm_r.rotation = Vector3(-0.3, 0, 0.5)
         "angry":
             brow_l.rotation.z = -0.45
             brow_r.rotation.z = 0.45
             brow_l.position.y = 0.14
             brow_r.position.y = 0.14
+            body.rotation.x = 0.1
             arm_l.rotation = Vector3(0, 0, -0.35)
-            arm_r.rotation = Vector3(0, 0, 0.35)
+            arm_r.rotation = Vector3(-1.0 + sin(t * 7.0) * 0.2, 0, 0.3)
         "panic":
             body.position = Vector3(sin(t * 32.0) * 0.025, absf(sin(t * 14.0)) * 0.04, 0)
             arm_l.rotation = Vector3(0, 0, -(2.5 + sin(t * 26.0) * 0.25))
@@ -478,35 +526,115 @@ func _pose_char(c: Dictionary, pose: String, speaking: bool, t: float) -> void:
             arm_l.rotation = Vector3(-s * 0.5, 0, -0.08)
             arm_r.rotation = Vector3(s * 0.5, 0, 0.08)
             body.position.y = absf(s) * 0.04
+        "run":
+            var r := sin(t * 12.0)
+            leg_l.rotation.x = r * 0.95
+            leg_r.rotation.x = -r * 0.95
+            arm_l.rotation = Vector3(-r * 0.9, 0, -0.1)
+            arm_r.rotation = Vector3(r * 0.9, 0, 0.1)
+            body.rotation.x = 0.25
+            body.position.y = absf(r) * 0.09
         "cheer":
             body.position.y = absf(sin(t * 6.0)) * 0.15
             arm_l.rotation = Vector3(0, 0, -(2.7 + sin(t * 10.0) * 0.2))
             arm_r.rotation = Vector3(0, 0, 2.7 + sin(t * 10.0 + 1.0) * 0.2)
             mouth.scale.y = 4.0
+        "point":
+            body.rotation.x = 0.08
+            arm_r.rotation = Vector3(-1.45 + sin(t * 5.0) * 0.05, 0, 0.1)
+            brow_l.position.y = 0.19
+        "shrug":
+            head.rotation.z = 0.12
+            arm_l.rotation = Vector3(-0.4, 0, -0.95 + sin(t * 3.0) * 0.06)
+            arm_r.rotation = Vector3(-0.4, 0, 0.95 - sin(t * 3.0) * 0.06)
+            brow_l.position.y = 0.2
+            brow_r.position.y = 0.2
+        "laugh":
+            head.rotation.x = -0.28
+            body.position.y = absf(sin(t * 12.0)) * 0.05
+            mouth.scale = Vector3(1.4, 6.0, 1.0)
+            eye_l.scale = Vector3(1, 0.3, 1)
+            eye_r.scale = Vector3(1, 0.3, 1)
+            arm_l.rotation = Vector3(-0.8, 0, -0.25)
+            arm_r.rotation = Vector3(-0.8, 0, 0.25)
+        "facepalm":
+            head.rotation.x = 0.35
+            eye_l.scale = Vector3(1, 0.4, 1)
+            eye_r.scale = Vector3(1, 0.4, 1)
+            arm_r.rotation = Vector3(-2.6, 0, -0.3)
+        "wave":
+            arm_r.rotation = Vector3(0, 0, 2.4 + sin(t * 9.0) * 0.35)
+            mouth.scale.y = 2.0
+        "think":
+            head.rotation.z = 0.1
+            arm_r.rotation = Vector3(-2.3, 0, -0.5)
+            brow_r.position.y = 0.2
+        "scared":
+            body.position = Vector3(sin(t * 28.0) * 0.015, -0.08, 0)
+            arm_l.rotation = Vector3(-1.2, 0, 0.5)
+            arm_r.rotation = Vector3(-1.2, 0, -0.5)
+            eye_l.scale = Vector3(1.3, 1.3, 1.0)
+            eye_r.scale = Vector3(1.3, 1.3, 1.0)
+            brow_l.rotation.z = 0.3
+            brow_r.rotation.z = -0.3
+            brow_l.position.y = 0.19
+            brow_r.position.y = 0.19
+            mouth.scale = Vector3(0.8, 3.0, 1.0)
         _:
             pass
 
-    if speaking and pose != "eat" and pose != "panic":
+    if speaking and pose != "eat" and pose != "panic" and pose != "laugh" and pose != "scared":
         mouth.scale.y = maxf(mouth.scale.y, 1.0 + absf(sin(t * 11.0)) * 4.5)
+
+    # kaki tetap melangkah bila karakter sedang berpindah (panik sambil lari, dan sebagainya)
+    if walk_speed > 0.05 and pose != "walk" and pose != "run":
+        var fast := walk_speed > 3.2
+        var sw := sin(t * (12.0 if fast else 7.0))
+        var amp := 0.95 if fast else 0.6
+        leg_l.rotation.x = sw * amp
+        leg_r.rotation.x = -sw * amp
+        body.position.y += absf(sw) * (0.08 if fast else 0.04)
+
+    # kedip
+    var ph := fmod(t + float(c["blink"]), 3.4)
+    if ph < 0.12:
+        eye_l.scale.y *= 0.1
+        eye_r.scale.y *= 0.1
 
 
 # ---------- per frame ----------
 
-func update_world(time: float) -> void:
-    var speaking := {}
-    var speaker := ""
-    for s in speech:
-        if time >= float(s["start"]) and time < float(s["end"]):
-            speaking[str(s["speaker"])] = str(s["pose"])
-            speaker = str(s["speaker"])
+func update_world(time: float, delta: float = 0.033) -> void:
+    # baris naskah: yang sedang diucapkan (cur_i) dan yang terakhir sudah mulai (eff_i)
+    var cur_i := -1
+    var eff_i := 0
+    for i in range(speech.size()):
+        var s: Dictionary = speech[i]
+        if time >= float(s["start"]):
+            eff_i = i
+            if time < float(s["end"]):
+                cur_i = i
+    var loc := ""
+    var bg := ""
+    for i in range(mini(eff_i + 1, speech.size())):
+        var s2: Dictionary = speech[i]
+        if str(s2.get("loc", "")) != "":
+            loc = str(s2["loc"])
+        if str(s2.get("bg", "")) != "":
+            bg = str(s2["bg"])
+    if bg != "" and bg != cur_bg:
+        cur_bg = bg
+        env.background_color = Color.html(bg)
+        RenderingServer.set_default_clear_color(Color.html(bg))
 
     for key in chars:
-        _update_char(chars[key], speaking, str(key), time)
+        _update_char(chars[key], str(key), time, delta, cur_i, eff_i)
 
     for p in props:
         var win: Vector2 = p["win"]
         var node: Node3D = p["node"]
-        var on := time >= win.x and time < win.y
+        var tag: String = p["loc"]
+        var on := time >= win.x and time < win.y and (tag == "" or loc == "" or tag == loc)
         node.visible = on
         if not on:
             continue
@@ -519,7 +647,8 @@ func update_world(time: float) -> void:
     for l in lights:
         var win: Vector2 = l["win"]
         var lt: OmniLight3D = l["node"]
-        var on := time >= win.x and time < win.y
+        var tag: String = l["loc"]
+        var on := time >= win.x and time < win.y and (tag == "" or loc == "" or tag == loc)
         lt.visible = on
         if not on:
             continue
@@ -532,64 +661,288 @@ func update_world(time: float) -> void:
             e *= 0.15 + 0.85 * (1.0 if sin(time * TAU * f) > 0.0 else 0.0)
         lt.light_energy = e
 
-    _update_camera(time, speaker)
+    _update_overlay(time)
+    _update_camera(time, eff_i, loc)
 
 
-func _update_char(c: Dictionary, speaking: Dictionary, key: String, time: float) -> void:
+func _update_overlay(time: float) -> void:
+    var a := 0.0
+    var col := Color.BLACK
+    for i in range(speech.size()):
+        var s: Dictionary = speech[i]
+        var st := float(s["start"])
+        var en := float(s["end"])
+        var cut := str(s.get("cut", ""))
+        if cut == "fade" and time >= st and time < st + 0.5:
+            a = maxf(a, 1.0 - (time - st) / 0.5)
+            col = Color.BLACK
+        elif cut == "flash" and time >= st and time < st + 0.3:
+            a = maxf(a, 1.0 - (time - st) / 0.3)
+            col = Color.WHITE
+        if bool(s.get("fade_out", false)):
+            var hold := en
+            if i + 1 < speech.size():
+                hold = float((speech[i + 1] as Dictionary)["start"])
+            if time >= en - 0.5 and time < hold:
+                a = maxf(a, clampf((time - (en - 0.5)) / 0.5, 0.0, 1.0))
+                col = Color.BLACK
+    overlay.color = Color(col.r, col.g, col.b, clampf(a, 0.0, 1.0))
+
+
+func _nearest_other(key: String, pos: Vector3) -> String:
+    var best := ""
+    var best_d := 1e9
+    for k2 in chars:
+        if str(k2) == key:
+            continue
+        var r: Node3D = chars[k2]["root"]
+        var d := r.position.distance_to(pos)
+        if d < best_d:
+            best_d = d
+            best = str(k2)
+    return best
+
+
+func _update_char(c: Dictionary, key: String, time: float, delta: float, cur_i: int, eff_i: int) -> void:
     var win: Vector2 = c["win"]
     var root: Node3D = c["root"]
     var on := time >= win.x and time < win.y
     root.visible = on
     if not on:
         return
-    var k := clampf((time - win.x) / maxf(win.y - win.x, 0.001), 0.0, 1.0)
-    var base: Vector3 = c["base"]
-    var to: Vector3 = c["to"]
-    root.position = base.lerp(to, k)
-    var moving := base.distance_to(to) > 0.01
+
+    # posisi: "at" = pindah seketika di awal kalimat, "move" = berjalan selama kalimat itu
+    var pos: Vector3 = c["base"]
+    var walking := false
+    var walk_dir := Vector3.ZERO
+    var walk_speed := 0.0
+    for i in range(mini(eff_i + 1, speech.size())):
+        var s: Dictionary = speech[i]
+        if typeof(s.get("at")) == TYPE_DICTIONARY and s["at"].has(key):
+            pos = _vec(s["at"][key], pos)
+        if typeof(s.get("move")) == TYPE_DICTIONARY and s["move"].has(key):
+            var tgt := _vec(s["move"][key], pos)
+            var st := float(s["start"])
+            var en := float(s["end"])
+            if i < eff_i or time >= en:
+                pos = tgt
+            elif time >= st:
+                var k := clampf((time - st) / maxf(en - st, 0.001), 0.0, 1.0)
+                var d := tgt - pos
+                walk_dir = d
+                walk_speed = d.length() / maxf(en - st, 0.001)
+                walking = d.length() > 0.05
+                pos = pos.lerp(tgt, k)
+    root.position = pos
+
+    # siapa bicara dan pose
+    var line: Dictionary = {}
+    var speaker := ""
+    if cur_i >= 0:
+        line = speech[cur_i]
+        speaker = str(line.get("speaker", ""))
+    var is_speaking := speaker != "" and speaker == key
     var pose: String = c["pose"]
-    var is_speaking := speaking.has(key)
     if is_speaking:
-        var line_pose: String = speaking[key]
-        if line_pose != "":
-            pose = line_pose
+        var lp := str(line.get("pose", ""))
+        if lp != "":
+            pose = lp
         elif pose == "idle" or pose == "walk":
             pose = "talk"
-    elif moving and pose == "idle":
-        pose = "walk"
-    if moving:
-        var d := to - base
-        root.rotation.y = atan2(d.x, d.z)
+    elif typeof(line.get("anim")) == TYPE_DICTIONARY and line["anim"].has(key):
+        pose = str(line["anim"][key])
+    if walking and (pose == "idle" or pose == "walk" or pose == "talk" or pose == "run" or pose == "smug"):
+        pose = "run" if walk_speed > 3.2 else "walk"
+
+    # menghadap: arah jalan, atau lawan bicara
+    var yaw: float = c["yaw"]
+    var target_yaw := yaw
+    if walking:
+        target_yaw = atan2(walk_dir.x, walk_dir.z)
     else:
-        root.rotation.y = deg_to_rad(float(c["rot_y"]))
-    _pose_char(c, pose, is_speaking, time)
+        var look_name := ""
+        if typeof(line.get("look")) == TYPE_DICTIONARY and line["look"].has(key):
+            look_name = str(line["look"][key])
+        if look_name == "camera":
+            target_yaw = atan2(camera.position.x - pos.x, camera.position.z - pos.z)
+        else:
+            var other := ""
+            if look_name != "" and chars.has(look_name):
+                other = look_name
+            elif cur_i >= 0:
+                if is_speaking:
+                    other = _nearest_other(key, pos)
+                elif speaker != "" and chars.has(speaker):
+                    other = speaker
+            if other != "":
+                var op: Vector3 = (chars[other]["root"] as Node3D).position
+                var dd := op - pos
+                if dd.length() > 0.01:
+                    target_yaw = atan2(dd.x, dd.z)
+    yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-8.0 * delta))
+    c["yaw"] = yaw
+    root.rotation.y = yaw
+
+    var variant := cur_i if cur_i >= 0 else 0
+    _pose_char(c, pose, is_speaking, time, variant, walk_speed if walking else 0.0)
 
 
-func _update_camera(time: float, speaker: String) -> void:
-    var pos := Vector3(0, 1.6, 5.0)
-    var look := Vector3(0, 1.2, 0)
-    var fov := 50.0
+# ---------- kamera ----------
+
+func _head_of(cname: String) -> Dictionary:
+    var c: Dictionary = chars[cname]
+    var r: Node3D = c["root"]
+    var sc: float = c["scale"]
+    var yaw: float = c["yaw"]
+    var b := Basis(Vector3.UP, yaw)
+    return {
+        "head": r.position + Vector3(0, 1.65 * sc, 0),
+        "fwd": b * Vector3(0, 0, 1), "right": b * Vector3(1, 0, 0),
+        "sc": sc, "pos": r.position,
+    }
+
+
+func _first_char() -> String:
+    for k2 in chars:
+        return str(k2)
+    return ""
+
+
+func _cam_item(time: float, loc: String) -> Dictionary:
     var chosen: Dictionary = {}
     for cm in cams:
         var win: Vector2 = cm["win"]
-        if time >= win.x and time < win.y:
-            chosen = cm
-    if not chosen.is_empty():
-        var cwin: Vector2 = chosen["win"]
-        var k := clampf((time - cwin.x) / maxf(cwin.y - cwin.x, 0.001), 0.0, 1.0)
-        var p0: Vector3 = chosen["pos"]
-        var l0: Vector3 = chosen["look"]
-        pos = p0.lerp(chosen["to_pos"], k)
-        look = l0.lerp(chosen["to_look"], k)
-        fov = lerpf(float(chosen["fov"]), float(chosen["to_fov"]), k)
-        if bool(chosen["auto"]) and speaker != "" and chars.has(speaker):
-            var c: Dictionary = chars[speaker]
-            var r: Node3D = c["root"]
-            var sc: float = c["scale"]
-            var head_pos := r.position + Vector3(0, 1.65 * sc, 0)
-            var offset := Vector3(0.45 + sin(time * 0.6) * 0.2, 0.1, 2.5 * sc)
-            pos = head_pos + Basis(Vector3.UP, r.rotation.y) * offset
-            look = head_pos
-            fov = 38.0
-    camera.fov = fov
-    camera.look_at_from_position(pos, look, Vector3.UP)
+        var tag: String = cm["loc"]
+        if time >= win.x and time < win.y and (tag == "" or loc == "" or tag == loc):
+            if chosen.is_empty() or tag != "" or str(chosen["loc"]) == "":
+                chosen = cm
+    return chosen
+
+
+func _wide_shot(item: Dictionary, time: float) -> Dictionary:
+    if item.is_empty():
+        return {"pos": Vector3(0, 1.6, 5.0), "look": Vector3(0, 1.2, 0), "fov": 50.0}
+    var cwin: Vector2 = item["win"]
+    var k := clampf((time - cwin.x) / maxf(cwin.y - cwin.x, 0.001), 0.0, 1.0)
+    var p0: Vector3 = item["pos"]
+    var l0: Vector3 = item["look"]
+    return {
+        "pos": p0.lerp(item["to_pos"], k), "look": l0.lerp(item["to_look"], k),
+        "fov": lerpf(float(item["fov"]), float(item["to_fov"]), k),
+    }
+
+
+func _shot(preset: String, cname: String, k: float, wide: Dictionary) -> Dictionary:
+    if cname == "" or not chars.has(cname):
+        return wide
+    var h := _head_of(cname)
+    var head: Vector3 = h["head"]
+    var fwd: Vector3 = h["fwd"]
+    var right: Vector3 = h["right"]
+    var sc: float = h["sc"]
+    # sisi samping yang menghadap ke arah +Z (ke penonton), supaya tidak terhalang lawan bicara
+    var rs := right
+    if right.z < 0.0:
+        rs = -right
+    var pos := Vector3.ZERO
+    var look := head
+    var fov := 40.0
+    match preset:
+        "close":
+            pos = head + fwd * 1.3 * sc + rs * 1.7 * sc + Vector3(0, 0.1, 0)
+            fov = 36.0
+        "push":
+            pos = head + fwd * lerpf(3.0, 0.9, k) * sc + rs * lerpf(2.6, 1.5, k) * sc + Vector3(0, 0.15, 0)
+            fov = 40.0
+        "pull":
+            pos = head + fwd * lerpf(0.9, 3.0, k) * sc + rs * lerpf(1.5, 2.8, k) * sc + Vector3(0, 0.15, 0)
+            fov = 42.0
+        "low":
+            pos = head + fwd * 1.2 * sc + rs * 1.6 * sc + Vector3(0, -1.15 * sc, 0)
+            look = head + Vector3(0, 0.1, 0)
+            fov = 46.0
+        "high":
+            pos = head + fwd * 1.2 * sc + rs * 1.6 * sc + Vector3(0, 1.7, 0)
+            look = head - Vector3(0, 0.4, 0)
+            fov = 45.0
+        "over":
+            var other := _nearest_other(cname, h["pos"])
+            if other == "":
+                pos = head + fwd * 1.3 * sc + rs * 1.7 * sc
+                fov = 36.0
+            else:
+                var o := _head_of(other)
+                var ofwd: Vector3 = o["fwd"]
+                var oright: Vector3 = o["right"]
+                var ohead: Vector3 = o["head"]
+                pos = ohead - ofwd * 2.1 + oright * 0.7 + Vector3(0, 0.45, 0)
+                fov = 44.0
+        "orbit":
+            var a := atan2(fwd.x, fwd.z) - 0.6 + k * 1.2
+            pos = head + Vector3(sin(a) * 3.0, 0.2, cos(a) * 3.0)
+            fov = 45.0
+        "track":
+            pos = head + Vector3(3.2, 0.1, 3.2)
+            look = head + fwd * 1.0
+            fov = 50.0
+        "back":
+            pos = head - fwd * 2.4 * sc + right * 0.3 + Vector3(0, 0.3, 0)
+            look = head + fwd * 3.0
+            fov = 50.0
+        "two", "top":
+            var sum := Vector3.ZERO
+            for k2 in chars:
+                sum += (chars[k2]["root"] as Node3D).position
+            var ctr := sum / float(maxi(chars.size(), 1))
+            var far := 0.0
+            for k3 in chars:
+                far = maxf(far, (chars[k3]["root"] as Node3D).position.distance_to(ctr))
+            if preset == "two":
+                pos = ctr + Vector3(0, 1.5, maxf(4.2, far * 2.2 + 3.0))
+                look = ctr + Vector3(0, 1.3, 0)
+                fov = 50.0
+            else:
+                pos = ctr + Vector3(0, 10.0, 5.0)
+                look = ctr
+                fov = 50.0
+        _:
+            return wide
+    pos.y = maxf(pos.y, 0.2)
+    return {"pos": pos, "look": look, "fov": fov}
+
+
+func _update_camera(time: float, eff_i: int, loc: String) -> void:
+    var item := _cam_item(time, loc)
+    var wide := _wide_shot(item, time)
+    var res := wide
+    var shaking := false
+    if speech.size() > 0:
+        var s: Dictionary = speech[eff_i]
+        var st := float(s["start"])
+        var en := float(s["end"])
+        var k := clampf((time - st) / maxf(en - st, 0.001), 0.0, 1.0)
+        var speaker := str(s.get("speaker", ""))
+        var spec := str(s.get("shot", ""))
+        if spec == "":
+            if speaker == "" or not bool(item.get("auto", false)):
+                spec = "wide"
+            else:
+                var cyc := ["close", "over", "push", "two"]
+                spec = str(cyc[eff_i % cyc.size()])
+        var parts := spec.split(":")
+        var preset := parts[0]
+        var cname := speaker
+        if parts.size() > 1:
+            cname = parts[1]
+        if cname == "" or not chars.has(cname):
+            cname = _first_char()
+        res = _shot(preset, cname, k, wide)
+        shaking = str(s.get("fx", "")) == "shake" and time < en
+    var cpos: Vector3 = res["pos"]
+    var clook: Vector3 = res["look"]
+    cpos += Vector3(sin(time * 0.7) * 0.03, sin(time * 0.9) * 0.02, 0)
+    if shaking:
+        cpos += Vector3(sin(time * 47.0) * 0.05, sin(time * 53.0) * 0.05, 0)
+        clook += Vector3(sin(time * 41.0) * 0.05, 0, 0)
+    camera.fov = float(res["fov"])
+    camera.look_at_from_position(cpos, clook, Vector3.UP)
